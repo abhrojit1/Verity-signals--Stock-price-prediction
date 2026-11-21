@@ -1,24 +1,15 @@
-"""
-Verity Signals web app: type a company name, get a calibrated, honest signal.
-Run locally:  streamlit run app.py
-"""
 import os
-
 import pandas as pd
 import streamlit as st
 import yfinance as yf
-
 from calibrated_signals import base_models, buy_or_not, decide, fit_and_score, has_edge
 from ledger import HashChainLedger
 from stock_prediction import build_features
-
 st.set_page_config(page_title="Verity Signals", page_icon="📈", layout="centered")
 LEDGER_PATH = "live_ledger.jsonl"
 
-
 @st.cache_data(ttl=3600, show_spinner=False)
 def search(query):
-    """Company name -> list of matching tickers (Yahoo Finance search)."""
     out = []
     try:
         for q in yf.Search(query, max_results=8).quotes:
@@ -31,22 +22,20 @@ def search(query):
         out = [{"symbol": query.strip().upper(), "name": query.strip().upper(), "exch": "typed as ticker"}]
     return out
 
-
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_prices(ticker):
     try:
         df = yf.download(ticker, start="2012-01-01", auto_adjust=True, progress=False)
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
-        return df[["Open", "High", "Low", "Close", "Volume"]].dropna()
+        df = df[["Open", "High", "Low", "Close", "Volume"]].dropna()
+        return df[df["Close"] > 0]
     except Exception:
         return pd.DataFrame()
-
-
 @st.cache_data(ttl=3600, show_spinner=False)
 def analyse(ticker, model_name, cost):
     df = get_prices(ticker)
-    if len(df) < 800:  # about 3+ years of trading days
+    if len(df) < 800: 
         return None
     res = fit_and_score(df, model_name, "sigmoid", cost, refit_for_live=True)
     X_last = build_features(df).dropna().iloc[[-1]]
@@ -58,13 +47,11 @@ def analyse(ticker, model_name, cost):
 st.title("📈 Verity Signals")
 st.caption("An honest AI stock signal: calibrated probabilities, the freedom to abstain, "
            "and a tamper-evident log. Educational project, not financial advice.")
-
 with st.sidebar:
     st.header("Settings")
     model_name = st.selectbox("Model", list(base_models()))
     cost = st.slider("Trading cost per trade (%)", 0.0, 0.5, 0.1, 0.05) / 100
     st.caption("Costs are subtracted in the backtest. Real trading costs matter.")
-
 query = st.text_input("Company name or ticker", placeholder="e.g. Apple, Tesla, Reliance, MSFT")
 if not query.strip():
     st.info("Type a company name above and press Enter.")
@@ -77,7 +64,6 @@ if not matches:
 labels = [f"{m['name']} ({m['symbol']}, {m['exch']})" for m in matches]
 pick = matches[labels.index(st.selectbox("Did you mean:", labels))]
 ticker = pick["symbol"]
-
 with st.spinner(f"Downloading prices and fitting the {model_name} model..."):
     out = analyse(ticker, model_name, cost)
 if out is None:
@@ -86,7 +72,6 @@ if out is None:
 df, res, p_up, decision = out["df"], out["res"], out["p_up"], out["decision"]
 edge = has_edge(res)
 verdict, why = buy_or_not(decision, edge)
-
 st.subheader(f"{pick['name']} ({ticker})")
 st.caption(f"Price data through {out['as_of'].date()} | {len(df):,} trading days")
 c1, c2, c3 = st.columns(3)

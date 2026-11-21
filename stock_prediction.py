@@ -18,6 +18,7 @@ def load_data(ticker, start, end=None, offline=False):
     if not offline:
         try:
             import yfinance as yf
+
             df = yf.download(ticker, start=start, end=end, auto_adjust=True, progress=False)
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = df.columns.get_level_values(0)
@@ -26,7 +27,7 @@ def load_data(ticker, start, end=None, offline=False):
                 print(f"Loaded {len(df)} rows of {ticker} ({df.index[0].date()} to {df.index[-1].date()})")
                 return df
             print("Downloaded data too short, using synthetic data instead.")
-        except Exception as e: 
+        except Exception as e:  
             print(f"Could not download data ({e}). Using synthetic data instead.")
     rng = np.random.default_rng(42)
     n = 2500
@@ -48,24 +49,24 @@ def rsi(close, window=14):
     rs = gain / loss.replace(0, np.nan)
     return 100 - 100 / (1 + rs)
 def build_features(df):
+
     close = df["Close"]
     ret = close.pct_change()
     X = pd.DataFrame(index=df.index)
-
-    for k in range(5):                                  
+    for k in range(5):                                   
         X[f"ret_lag{k}"] = ret.shift(k)
     for w in (5, 10, 20):                                
         X[f"mom_{w}"] = close.pct_change(w)
     for w in (10, 20, 50):                               
         X[f"sma_ratio_{w}"] = close / close.rolling(w).mean() - 1
-    X["vol_10"] = ret.rolling(10).std()                  
+    X["vol_10"] = ret.rolling(10).std()
     X["vol_30"] = ret.rolling(30).std()
     X["rsi_14"] = rsi(close)
     macd = close.ewm(span=12).mean() - close.ewm(span=26).mean()
     X["macd"] = macd / close
-    X["volume_ratio"] = np.log(df["Volume"] / df["Volume"].rolling(20).mean())
+    X["volume_ratio"] = np.log1p(df["Volume"]) - np.log1p(df["Volume"].rolling(20).mean())  
     X["hl_range"] = (df["High"] - df["Low"]) / close
-    return X
+    return X.replace([np.inf, -np.inf], np.nan)  
 def make_features(df):
     X = build_features(df)
     y = df["Close"].pct_change().shift(-1).rename("target")
@@ -77,6 +78,7 @@ def backtest(pred, actual_ret, cost=0.001):
     signal = (pred > 0).astype(int)
     trades = signal.diff().abs().fillna(0)
     return signal * actual_ret - trades * cost
+
 def sharpe(r):
     return float(r.mean() / r.std() * np.sqrt(252)) if r.std() > 0 else np.nan
 def main():
@@ -90,6 +92,7 @@ def main():
     p.add_argument("--out", default="results")
     args = p.parse_args()
     os.makedirs(args.out, exist_ok=True)
+
     df = load_data(args.ticker, args.start, args.end, args.offline)
     X, y = make_features(df)
     split = int(len(X) * (1 - args.test_size))
@@ -128,7 +131,6 @@ def main():
             "Strategy return": (1 + strat).prod() - 1,
             "Sharpe": sharpe(strat),
         })
-
     results = pd.DataFrame(rows).set_index("model")
     bh = (1 + y_test).prod() - 1
     print("\n=== Test-set results (next-day return prediction) ===")
@@ -160,7 +162,8 @@ def main():
     ax.axhline(0, color="gray", lw=0.5); ax.axvline(0, color="gray", lw=0.5)
     ax.set_xlabel("Actual next-day return"); ax.set_ylabel("Predicted"); ax.set_title(f"{best}")
     fig.tight_layout(); fig.savefig(os.path.join(args.out, "04_pred_vs_actual.png"), dpi=130); plt.close(fig)
-
     print(f"\nSaved metrics and figures to {args.out}/")
+
+
 if __name__ == "__main__":
     main()
