@@ -252,7 +252,42 @@ def run_placebo(args):
     print("  Expected for a leak-free method with no real edge: about 5% (some noise is normal).")
     verdict = "PASS" if rate <= 0.20 else "FAIL (look for look-ahead leakage or a broken split)"
     print(f"  Verdict: {verdict}")
+def run_live_trained(args):
+    """Predict with a model saved by train_on_csv.py instead of fitting a new one."""
+    import pretrained
+    model, meta = pretrained.load(args.trained)
+    if args.csv:
+        df = pretrained.longest_clean_run(pretrained.read_csv(args.csv))
+        ticker = os.path.basename(args.csv)
+    elif meta["uses_csv_columns"]:
+        raise SystemExit("This model needs --csv with RSI, MACD and Sentiment columns.")
+    else:
+        df, ticker = load_data(args.ticker, args.start, None, args.offline), args.ticker
+    if args.as_of:
+        df = df.loc[:args.as_of]
+    led = HashChainLedger(args.ledger)
+    ok, msg = led.verify()
+    if not ok:
+        raise SystemExit(f"Ledger failed verification, refusing to append: {msg}")
+    p_up, as_of, decision = pretrained.predict_latest(model, meta, df)
+    for e in led.entries():
+        r = e["record"]
+        if (r["type"] == "prediction" and r.get("source") == "live" and r["ticker"] == ticker
+                and r["as_of"] == str(as_of.date()) and r["model"] == args.trained):
+            raise SystemExit(f"Already logged a prediction for {ticker} as of {as_of.date()}.")
+    verdict, why = buy_or_not(decision, meta["has_edge"])
+    entry = led.append({
+        "type": "prediction", "source": "live", "ticker": ticker, "model": args.trained,
+        "as_of": str(as_of.date()), "last_close": float(df["Close"].loc[as_of]),
+        "p_up": round(p_up, 6), "margin": meta["margin"], "decision": decision, "verdict": verdict})
+    print(f"{ticker} as of {as_of.date()}: P(up tomorrow) = {p_up:.3f} -> {decision} "
+          f"(abstention margin {meta['margin']:.2f}, trained model {args.trained})")
+    print(f"Verdict: {verdict}. {why}")
+    print("(Next session only. Educational project, not financial advice.)")
+    print(f"Logged as ledger entry #{entry['seq']}. Publish this anchor hash: {led.head()}")
 def run_live(args):
+    if args.trained:
+        return run_live_trained(args)
     df = load_data(args.ticker, args.start, None, args.offline)
     if args.as_of:
         df = df.loc[:args.as_of]
@@ -333,6 +368,8 @@ def main():
     p.add_argument("--ledger", default="live_ledger.jsonl")
     p.add_argument("--anchor", default=None, help="verify: published head hash to compare against")
     p.add_argument("--as-of", default=None, help="live: cut the data at this date (testing only)")
+    p.add_argument("--trained", default=None, help="live: tag of a model saved in trained/ (see train_on_csv.py)")
+    p.add_argument("--csv", default=None, help="live with --trained: price CSV to predict from")
     p.add_argument("--out", default="results")
     args = p.parse_args()
     {"backtest": run_backtest, "placebo": run_placebo, "live": run_live,
